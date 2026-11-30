@@ -9,6 +9,9 @@ import {
   type HologramRuntimeConfig,
 } from './src/modules/hologram/utils/hologramConfig';
 import { registerV1RoutesWithFallback } from './server/v1Fallback';
+import { registerMediaCacheRoutes } from './server/mediaCache';
+import { registerDomainRouters } from './server/domainRouter';
+import { registerGameriaRoutes } from './serverGameriaRoutes';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -81,6 +84,9 @@ async function startServer() {
 
   let hologramConfig: HologramRuntimeConfig = buildInitialHologramConfig();
 
+  registerDomainRouters(app);
+  registerGameriaRoutes(app);
+
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, app: 'AIGAMERIA', videoCacheTtlSeconds: VIDEO_CACHE_TTL_SECONDS });
   });
@@ -145,6 +151,8 @@ async function startServer() {
     process.env.UPSTREAM_API_BASE_URL ||
     'http://127.0.0.1:8090';
   registerV1RoutesWithFallback(app, v1Upstream);
+  registerMediaCacheRoutes(app);
+  registerDomainRouters(app);
 
   app.get('/api/video-cache/:gameId/:skillId', (req, res) => {
     const key = `${String(req.params.gameId).toLowerCase()}::${String(req.params.skillId).toLowerCase()}`;
@@ -220,14 +228,15 @@ async function startServer() {
     try {
       const rawMessage = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
       if (!rawMessage) return res.status(400).json({ error: 'Message cannot be empty.' });
+      const detectedRtl = isRtlScript(rawMessage);
       const requestedLang = typeof req.body?.targetLang === 'string' ? req.body.targetLang : 'en';
-      const preferredLang = requestedLang || isRtlScript(rawMessage) || 'en';
+      const preferredLang = detectedRtl || (requestedLang !== 'en' ? requestedLang : 'en');
       const ai = createGeminiClient();
       if (!ai) {
         const reply =
           preferredLang === 'fa'
-            ? 'من AVA هستم. برای اجرای دقیق‌تر، ابتدا زاویه ورود و زمان‌بندی ابزارهای تاکتیکی را هماهنگ کنید.'
-            : 'AVA online. Lock your primary sightline first, sync your utility timing, and commit on your teammate trade window.';
+            ? `متوجه شدم: «${rawMessage.slice(0, 60)}». برای اجرای دقیق‌تر، قدم بعدی را با تمرکز بر زمان‌بندی و زاویه حرکت شروع می‌کنیم.`
+            : `Got it — for "${rawMessage.slice(0, 60)}", lock your primary angle first, keep your timing steady, and execute on the opening window.`;
         return res.json({ reply, lang: preferredLang, dir: preferredLang === 'fa' || preferredLang === 'ar' ? 'rtl' : 'ltr' });
       }
       const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
@@ -270,9 +279,37 @@ async function startServer() {
 
   app.post('/api/tts', async (req, res) => {
     const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
-    const rawVoice = typeof req.body?.voiceName === 'string' ? req.body.voiceName : 'Fenrir';
-    const voiceName = ALLOWED_GEMINI_VOICES.has(rawVoice) ? rawVoice : 'Fenrir';
+    const lang = req.body?.lang === 'fa' ? 'fa' : 'en';
+    const rawVoice = typeof req.body?.voiceName === 'string' ? req.body.voiceName : 'Kore';
+    const voiceName = ALLOWED_GEMINI_VOICES.has(rawVoice) ? rawVoice : 'Kore';
     if (!text) return res.status(400).json({ error: 'Text is required.' });
+
+    // 1. Prefer free open-source Piper TTS HTTP service if configured (e.g. http://127.0.0.1:5000)
+    const piperUrl = process.env.PIPER_TTS_URL?.trim();
+    if (piperUrl) {
+      try {
+        const piperRes = await fetch(piperUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, lang }),
+        });
+        if (piperRes.ok) {
+          const wavBuf = Buffer.from(await piperRes.arrayBuffer());
+          if (wavBuf.length > 44) {
+            return res.json({
+              audioBase64: wavBuf.toString('base64'),
+              mimeType: 'audio/wav',
+              mode: 'audio',
+              engine: 'piper',
+            });
+          }
+        }
+      } catch {
+        // Fall through to Gemini TTS or honest speechSynthesis fallback
+      }
+    }
+
+    // 2. Optional Gemini TTS if GEMINI_API_KEY is present
     try {
       const ai = createGeminiClient('v1beta');
       if (ai) {
@@ -286,13 +323,22 @@ async function startServer() {
         });
         const inlineData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
         if (inlineData?.data) {
-          return res.json({ audioBase64: inlineData.data, mimeType: inlineData.mimeType || 'audio/wav', mode: 'audio' });
+          return res.json({
+            audioBase64: inlineData.data,
+            mimeType: inlineData.mimeType || 'audio/wav',
+            mode: 'audio',
+            engine: 'gemini-tts',
+          });
         }
       }
     } catch {
-      // fallback to browser SpeechSynthesis
+      // Fall through to browser SpeechSynthesis
     }
-    return res.json({ audioBase64: null, mode: 'speechSynthesis' });
+    return res.json({
+      audioBase64: null,
+      mode: 'speechSynthesis',
+      reason: 'Server Piper TTS is not configured on this host; using browser SpeechSynthesis.',
+    });
   });
 
   app.post('/api/coach', async (req, res) => {

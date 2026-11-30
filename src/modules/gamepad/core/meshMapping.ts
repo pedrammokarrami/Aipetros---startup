@@ -70,15 +70,38 @@ export function findButtonForMesh(
   return null;
 }
 
+const CANONICAL_BUTTON_MESH_FALLBACKS: Record<string, string> = {
+  l1: 'BTN_L1',
+  r1: 'BTN_R1',
+  l2: 'BTN_L2',
+  r2: 'BTN_R2',
+  l3: 'STICK_L',
+  r3: 'STICK_R',
+  cross: 'BTN_CROSS',
+  circle: 'BTN_CIRCLE',
+  square: 'BTN_SQUARE',
+  triangle: 'BTN_TRIANGLE',
+  lb: 'BTN_LB',
+  rb: 'BTN_RB',
+  lt: 'BTN_LT',
+  rt: 'BTN_RT',
+  a: 'BTN_A',
+  b: 'BTN_B',
+  x: 'BTN_X',
+  y: 'BTN_Y',
+};
+
 /**
  * Resolves the concrete 3D mesh name to animate for a sequence event's `target_mesh`.
- * Prefers the user's custom Visual Mesh Binder mapping, falling back to direct mesh name.
+ * Prefers the user's custom Visual Mesh Binder mapping, falling back to canonical mesh name.
  */
 export function resolveTargetMeshName(
   mapping: DeviceMeshMapping,
   targetButtonId: string,
 ): string {
-  return mapping[targetButtonId] || targetButtonId;
+  if (mapping[targetButtonId]) return mapping[targetButtonId];
+  const lower = targetButtonId.trim().toLowerCase();
+  return CANONICAL_BUTTON_MESH_FALLBACKS[lower] || targetButtonId;
 }
 
 function cleanRecord(entry: unknown): DeviceMeshMapping {

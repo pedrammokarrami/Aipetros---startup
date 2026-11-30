@@ -6,10 +6,26 @@ import {
 import { getLanguageMeta } from './personaPromptBuilder';
 import type { ResolvedLanguage } from '../types/voicePersona';
 
+export type TtsPlaybackMode =
+  | 'idle'
+  | 'webaudio'
+  | 'speechSynthesis'
+  | 'unavailable';
+
+export interface TtsTelemetry {
+  ttsMode: TtsPlaybackMode;
+  voiceSelected: string | null;
+  voiceLang: string | null;
+  audioActive: boolean;
+  lang: ResolvedLanguage;
+  error: string | null;
+}
+
 export interface AudioPlaybackOptions {
   speed?: number;
   pitch?: number;
   lang?: ResolvedLanguage;
+  onTelemetry?: (telemetry: TtsTelemetry) => void;
 }
 
 export interface LipSyncFrame {
@@ -49,6 +65,26 @@ export class HologramAudioEngine {
   private boundaryPulse = 0;
   private synthClock = 0;
   private playbackToken = 0;
+  private telemetry: TtsTelemetry = {
+    ttsMode: 'idle',
+    voiceSelected: null,
+    voiceLang: null,
+    audioActive: false,
+    lang: 'en',
+    error: null,
+  };
+
+  public getTelemetry(): TtsTelemetry {
+    return { ...this.telemetry };
+  }
+
+  private updateTelemetry(
+    partial: Partial<TtsTelemetry>,
+    onTelemetry?: (t: TtsTelemetry) => void,
+  ): void {
+    this.telemetry = { ...this.telemetry, ...partial };
+    onTelemetry?.({ ...this.telemetry });
+  }
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -235,9 +271,135 @@ export class HologramAudioEngine {
     });
   }
 
+  private splitSpeechPhrases(text: string): string[] {
+    const raw = text
+      .split(/(?<=[.!?؟،,;:\n])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (raw.length === 0) return [text.trim()].filter(Boolean);
+    const merged: string[] = [];
+    for (const part of raw) {
+      const prev = merged[merged.length - 1];
+      if (prev && prev.length < 28 && prev.length + part.length < 110) {
+        merged[merged.length - 1] = `${prev} ${part}`;
+      } else {
+        merged.push(part);
+      }
+    }
+    return merged;
+  }
+
+  public async loadVoices(timeoutMs = 450): Promise<SpeechSynthesisVoice[]> {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
+    const synth = window.speechSynthesis;
+    const immediate = synth.getVoices();
+    if (immediate.length > 0) return immediate;
+
+    return await new Promise<SpeechSynthesisVoice[]>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearInterval(pollTimer);
+        clearTimeout(timeoutTimer);
+        synth.removeEventListener?.('voiceschanged', onVoicesChanged);
+        resolve(synth.getVoices());
+      };
+      const onVoicesChanged = () => {
+        if (synth.getVoices().length > 0) done();
+      };
+      synth.addEventListener?.('voiceschanged', onVoicesChanged);
+      const pollTimer = window.setInterval(() => {
+        if (synth.getVoices().length > 0) done();
+      }, 60);
+      const timeoutTimer = window.setTimeout(done, timeoutMs);
+    });
+  }
+
+  public selectPreferredVoice(
+    voices: SpeechSynthesisVoice[],
+    lang: ResolvedLanguage,
+    locale: string,
+  ): SpeechSynthesisVoice | null {
+    const lowerLocale = locale.toLowerCase();
+    const lowerLang = lang.toLowerCase();
+    const candidates = voices.filter((v) => {
+      const vl = v.lang.toLowerCase();
+      return vl === lowerLocale || vl.startsWith(`${lowerLang}-`) || vl === lowerLang;
+    });
+    if (candidates.length === 0) return null;
+
+    const femaleHints = [
+      'jenny', 'aria', 'sara', 'zira', 'samantha', 'victoria', 'ava',
+      'karen', 'moira', 'tessa', 'dilara', 'female', 'woman', 'girl',
+      'natural', 'neural', 'online', 'google',
+    ];
+    const maleHints = ['david', 'mark', 'alex', 'daniel', 'fred', 'male', 'man', 'guy', 'george', 'ryan'];
+
+    let best = candidates[0];
+    let bestScore = -999;
+    for (const v of candidates) {
+      const name = v.name.toLowerCase();
+      let score = v.lang.toLowerCase() === lowerLocale ? 12 : 4;
+      if (femaleHints.some((h) => name.includes(h))) score += 30;
+      if (maleHints.some((h) => name.includes(h))) score -= 22;
+      if (v.localService) score += 2;
+      if (score > bestScore) {
+        bestScore = score;
+        best = v;
+      }
+    }
+    return best;
+  }
+
   /**
-   * Speaks text via browser SpeechSynthesis in any supported language with word-boundary
-   * lip-sync envelope and persona speed/pitch conditioning.
+   * Reports honest unavailability without playing fake oscillator/beep tones,
+   * while keeping a clean timed subtitle cadence so the UI never freezes.
+   */
+  private async handleUnavailableTts(
+    text: string,
+    lang: ResolvedLanguage,
+    token: number,
+    onProgress?: (ratio: number) => void,
+    options: AudioPlaybackOptions = {},
+    reason = 'TTS unavailable.',
+  ): Promise<void> {
+    this.mode = 'idle';
+    this.updateTelemetry(
+      {
+        ttsMode: 'unavailable',
+        voiceSelected: null,
+        voiceLang: getLanguageMeta(lang).speechLocale,
+        audioActive: false,
+        lang,
+        error: reason,
+      },
+      options.onTelemetry,
+    );
+
+    const durationMs = Math.min(5500, Math.max(1200, text.length * 45));
+    const started = performance.now();
+    await new Promise<void>((resolve) => {
+      const timer = window.setInterval(() => {
+        if (token !== this.playbackToken) {
+          clearInterval(timer);
+          resolve();
+          return;
+        }
+        const ratio = Math.min(1, (performance.now() - started) / durationMs);
+        onProgress?.(ratio);
+        if (ratio >= 1) {
+          clearInterval(timer);
+          resolve();
+        }
+      }, 90);
+    });
+  }
+
+  /**
+   * Speaks text via browser SpeechSynthesis (preferring female gamer-girl voices with calm
+   * breathing pauses between phrases). Reports honest unavailability instead of playing
+   * fake oscillator beeps if OS TTS is unavailable or missing the requested language voice.
    */
   public async speakWithSpeechSynthesis(
     text: string,
@@ -245,116 +407,206 @@ export class HologramAudioEngine {
     onProgress?: (ratio: number) => void,
     options: AudioPlaybackOptions = {},
   ): Promise<void> {
+    const hadActiveSynth =
+      typeof window !== 'undefined' &&
+      'speechSynthesis' in window &&
+      (window.speechSynthesis.speaking || window.speechSynthesis.pending);
+
     this.stop();
     const token = ++this.playbackToken;
 
+    // Chromium/Windows bug: cancel() + immediate speak() in the same tick silently drops audio.
+    if (hadActiveSynth) {
+      await new Promise((r) => window.setTimeout(r, 50));
+      if (token !== this.playbackToken) return;
+    }
+
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      this.mode = 'speechSynthesis';
-      const durationMs = Math.min(8000, Math.max(1800, text.length * 60));
-      const start = performance.now();
-      await new Promise<void>((resolve) => {
-        const timer = window.setInterval(() => {
-          if (token !== this.playbackToken) {
-            clearInterval(timer);
-            resolve();
-            return;
-          }
-          const ratio = Math.min(1, (performance.now() - start) / durationMs);
-          onProgress?.(ratio);
-          if (ratio >= 1) {
-            clearInterval(timer);
-            this.mode = 'idle';
-            resolve();
-          }
-        }, 90);
-      });
+      await this.handleUnavailableTts(
+        text,
+        lang,
+        token,
+        onProgress,
+        options,
+        'SpeechSynthesis API unavailable and server TTS returned no audio.',
+      );
       return;
     }
 
+    const synth = window.speechSynthesis;
     const locale = getLanguageMeta(lang).speechLocale;
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = locale;
-    utterance.rate = Math.max(0.7, Math.min(1.4, options.speed ?? (lang === 'fa' ? 0.96 : 1.0)));
-    utterance.pitch = Math.max(0.65, Math.min(1.45, options.pitch ?? 1.0));
+    const voices = await this.loadVoices(450);
+    if (token !== this.playbackToken) return;
 
-    const voices = window.speechSynthesis.getVoices();
-    const matchingVoice =
-      voices.find((v) => v.lang.toLowerCase() === locale.toLowerCase()) ||
-      voices.find((v) => v.lang.toLowerCase().startsWith(lang)) ||
-      voices.find((v) => v.lang.toLowerCase().includes(lang));
-    if (matchingVoice) {
-      utterance.voice = matchingVoice;
+    const matchingVoice = this.selectPreferredVoice(voices, lang, locale);
+
+    if (!matchingVoice && lang !== 'en') {
+      await this.handleUnavailableTts(
+        text,
+        lang,
+        token,
+        onProgress,
+        options,
+        `No ${locale} speech voice installed on this device and server Piper TTS is offline.`,
+      );
+      return;
     }
+
+    const phrases = this.splitSpeechPhrases(text);
+    const totalChars = Math.max(1, text.length);
+    const rate = Math.max(0.75, Math.min(1.35, options.speed ?? (lang === 'fa' ? 0.98 : 1.06)));
+    const pitch = Math.max(0.75, Math.min(1.4, options.pitch ?? (lang === 'fa' ? 1.1 : 1.12)));
 
     this.mode = 'speechSynthesis';
     this.synthClock = 0;
+    this.updateTelemetry(
+      {
+        ttsMode: 'speechSynthesis',
+        voiceSelected: matchingVoice?.name ?? 'Browser Default',
+        voiceLang: matchingVoice?.lang ?? locale,
+        audioActive: true,
+        lang,
+        error: null,
+      },
+      options.onTelemetry,
+    );
 
-    const startedAt = performance.now();
-    const minDurationMs = Math.min(4800, Math.max(1500, text.length * 44));
+    let consumedChars = 0;
+    for (let idx = 0; idx < phrases.length; idx++) {
+      if (token !== this.playbackToken) return;
+      const phrase = phrases[idx];
+      const phraseStartRatio = consumedChars / totalChars;
+      const phraseSpan = phrase.length / totalChars;
 
-    await new Promise<void>((resolve) => {
-      let finished = false;
-      const estimatedDurationMs = Math.min(14000, Math.max(2200, text.length * 70));
-      const safetyTimeout = window.setTimeout(() => {
-        if (!finished) {
-          finished = true;
-          if (token === this.playbackToken) {
-            this.mode = 'idle';
-            onProgress?.(1);
+      const result = await new Promise<'ok' | 'unavailable'>((resolve) => {
+        let settled = false;
+        let started = false;
+
+        const utterance = new SpeechSynthesisUtterance(phrase);
+        utterance.lang = matchingVoice?.lang || locale;
+        utterance.rate = rate;
+        utterance.pitch = pitch;
+        if (matchingVoice) utterance.voice = matchingVoice;
+
+        const keepAlive = window.setInterval(() => {
+          if (synth.paused) {
+            try {
+              synth.resume();
+            } catch {
+              // ignore
+            }
           }
-          resolve();
-        }
-      }, estimatedDurationMs + 1500);
+        }, 4000);
 
-      utterance.onboundary = (event) => {
-        if (token !== this.playbackToken) return;
-        this.boundaryPulse = 0.85;
-        if (typeof event.charIndex === 'number' && text.length > 0) {
-          onProgress?.(Math.min(1, event.charIndex / text.length));
-        }
-      };
-
-      const finish = () => {
-        if (finished) return;
-        const elapsed = performance.now() - startedAt;
-        if (elapsed < 350 && token === this.playbackToken) {
-          const remaining = Math.max(600, minDurationMs - elapsed);
-          const interval = window.setInterval(() => {
-            if (token !== this.playbackToken) {
-              clearInterval(interval);
-              return;
+        const startWatchdog = window.setTimeout(() => {
+          if (!started && !settled) {
+            settled = true;
+            clearInterval(keepAlive);
+            clearTimeout(safetyTimeout);
+            try {
+              synth.cancel();
+            } catch {
+              // ignore
             }
-            const progress = Math.min(1, (performance.now() - startedAt) / minDurationMs);
-            onProgress?.(progress);
-          }, 100);
-          window.setTimeout(() => {
-            clearInterval(interval);
-            if (!finished) {
-              finished = true;
-              clearTimeout(safetyTimeout);
-              if (token === this.playbackToken) {
-                this.mode = 'idle';
-                onProgress?.(1);
-              }
-              resolve();
-            }
-          }, remaining);
-          return;
-        }
-        finished = true;
-        clearTimeout(safetyTimeout);
-        if (token === this.playbackToken) {
-          this.mode = 'idle';
-          onProgress?.(1);
-        }
-        resolve();
-      };
+            resolve('unavailable');
+          }
+        }, 900);
 
-      utterance.onend = finish;
-      utterance.onerror = finish;
+        const estMs = Math.min(12000, Math.max(2200, phrase.length * 75));
+        const safetyTimeout = window.setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            clearInterval(keepAlive);
+            clearTimeout(startWatchdog);
+            resolve('ok');
+          }
+        }, estMs + 1500);
 
-      window.speechSynthesis.speak(utterance);
-    });
+        utterance.onstart = () => {
+          started = true;
+          clearTimeout(startWatchdog);
+        };
+
+        utterance.onboundary = (event) => {
+          if (token !== this.playbackToken) return;
+          this.boundaryPulse = 0.85;
+          if (typeof event.charIndex === 'number' && phrase.length > 0) {
+            const frac = Math.min(1, event.charIndex / phrase.length);
+            onProgress?.(Math.min(1, phraseStartRatio + frac * phraseSpan));
+          }
+        };
+
+        utterance.onend = () => {
+          if (settled) return;
+          settled = true;
+          clearInterval(keepAlive);
+          clearTimeout(startWatchdog);
+          clearTimeout(safetyTimeout);
+          resolve('ok');
+        };
+
+        utterance.onerror = (ev) => {
+          if (settled) return;
+          settled = true;
+          clearInterval(keepAlive);
+          clearTimeout(startWatchdog);
+          clearTimeout(safetyTimeout);
+          const errCode = (ev as SpeechSynthesisErrorEvent | undefined)?.error;
+          if (errCode === 'canceled' || errCode === 'interrupted') {
+            resolve('ok');
+          } else {
+            this.updateTelemetry(
+              { error: `SpeechSynthesis error: ${errCode || 'unknown'}` },
+              options.onTelemetry,
+            );
+            resolve('unavailable');
+          }
+        };
+
+        try {
+          if (synth.paused) synth.resume();
+          synth.speak(utterance);
+        } catch {
+          settled = true;
+          clearInterval(keepAlive);
+          clearTimeout(startWatchdog);
+          clearTimeout(safetyTimeout);
+          resolve('unavailable');
+        }
+      });
+
+      if (token !== this.playbackToken) return;
+
+      if (result === 'unavailable') {
+        const remainingText = phrases.slice(idx).join(' ');
+        await this.handleUnavailableTts(
+          remainingText,
+          lang,
+          token,
+          (r) => onProgress?.(Math.min(1, phraseStartRatio + r * (1 - phraseStartRatio))),
+          options,
+          this.telemetry.error ?? 'Browser speech synthesis was blocked or unavailable.',
+        );
+        return;
+      }
+
+      consumedChars += phrase.length + 1;
+      onProgress?.(Math.min(1, consumedChars / totalChars));
+
+      if (idx < phrases.length - 1) {
+        this.boundaryPulse = 0.08;
+        await new Promise((r) => window.setTimeout(r, 260));
+      }
+    }
+
+    if (token === this.playbackToken) {
+      this.mode = 'idle';
+      onProgress?.(1);
+      this.updateTelemetry(
+        { ttsMode: 'idle', audioActive: false },
+        options.onTelemetry,
+      );
+    }
   }
 
   /**

@@ -50,29 +50,34 @@ const AVATAR_VERTEX_SHADER = /* glsl */ `
     vec3 pos = position;
     float t = uTime;
 
-    // Gentle per-cell 3D orbital floating modulated by persona dispersion & mic/voice energy
-    float orbitAmp = (0.0022 + 0.0020 * uDispersion + 0.0025 * uMicLevel + 0.0020 * uGlowBoost + 0.006 * uBargeIn);
+    // Gentle per-cell 3D orbital floating (dampened on face/head so facial features stay crisp)
+    float headDamp = 1.0 - 0.78 * smoothstep(0.45, 0.78, pos.y);
+    float orbitAmp = (0.0009 + 0.0010 * uDispersion + 0.0014 * uMicLevel + 0.0012 * uGlowBoost + 0.004 * uBargeIn) * headDamp;
     float angle1 = t * (0.62 + 0.25 * uDispersion) + aPhase * 6.2831853;
     float angle2 = t * (0.48 + 0.20 * uDispersion) + aPhase * 12.5663706;
     pos.x += cos(angle1) * orbitAmp;
     pos.y += sin(angle2) * orbitAmp * 0.85;
     pos.z += sin(angle1 * 0.82 + aPhase * 3.14159) * orbitAmp;
 
-    // Subtle chest breathing motion
-    float breath = sin(t * 1.55) * 0.0045;
+    // Smooth math-driven breathing & upper-body conversational sway (zero stiff rigidity)
+    float breath = sin(t * 1.6) * 0.006;
     float torsoMask = smoothstep(-0.35, 0.35, pos.y) * (1.0 - smoothstep(0.45, 0.78, pos.y));
+    float upperSwayMask = smoothstep(-0.35, 0.88, pos.y);
     pos.z += breath * torsoMask;
+    pos.x += sin(t * 0.92) * 0.014 * upperSwayMask;
+    pos.y += cos(t * 1.6) * 0.0035 * upperSwayMask;
 
-    // Real-time lip-sync / lower-face jaw & mouth displacement driven by AnalyserNode
+    // Localized mouth/jaw opening & lip-modulation envelope (never warps whole face)
     if (aJawWeight > 0.001 || aMouthWeight > 0.001) {
-      float jawDrop = uJawOpen * (0.055 * aJawWeight + 0.025 * aMouthWeight);
-      float mouthForward = uJawOpen * (0.016 * aJawWeight + 0.018 * aMouthWeight);
+      float jawDrop = uJawOpen * (0.030 * aJawWeight + 0.014 * aMouthWeight);
+      float mouthForward = uJawOpen * (0.009 * aJawWeight + 0.010 * aMouthWeight);
       pos.y -= jawDrop;
       pos.z += mouthForward;
     }
 
-    // Radial dispersion ripple on barge-in interruption or active listening
-    float radialBurst = (uBargeIn * 0.045 + uMicLevel * 0.014) * sin(pos.y * 8.0 - t * 9.0 + aPhase * 4.0);
+    // Radial dispersion ripple restricted to lower torso/body (never clumps in front of face)
+    float bodyRippleMask = 1.0 - smoothstep(0.35, 0.68, pos.y);
+    float radialBurst = (uBargeIn * 0.035 + uMicLevel * 0.010) * bodyRippleMask * sin(pos.y * 8.0 - t * 9.0 + aPhase * 4.0);
     pos.xz += normalize(pos.xz + vec2(0.0001)) * radialBurst;
 
     // Bottom-to-top particle assembly wave: particles erupt from bottom launch button
@@ -434,11 +439,17 @@ export function SoldierHologram({
     const dustPositions = new Float32Array(dustCount * 3);
     for (let i = 0; i < dustCount; i++) {
       const theta = (i * 2.3999632) % (Math.PI * 2);
-      const radius = 1.65 + ((i * 73) % 100) * 0.036;
+      const radius = 1.85 + ((i * 73) % 100) * 0.036;
       const y = (((i * 37) % 100) / 100 - 0.5) * 4.2;
-      dustPositions[i * 3] = Math.cos(theta) * radius;
+      let dx = Math.cos(theta) * radius;
+      let dz = Math.sin(theta) * radius - 0.8;
+      // Keep ambient dust out of the central face/camera corridor so zero particles clump in front of the face
+      if (dz > -0.25 && Math.abs(dx) < 0.72) {
+        dx = dx >= 0 ? 0.78 + (i % 7) * 0.08 : -0.78 - (i % 7) * 0.08;
+      }
+      dustPositions[i * 3] = dx;
       dustPositions[i * 3 + 1] = y;
-      dustPositions[i * 3 + 2] = Math.sin(theta) * radius - 0.8;
+      dustPositions[i * 3 + 2] = dz;
     }
     const dustGeom = new THREE.BufferGeometry();
     dustGeom.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
@@ -572,10 +583,20 @@ export function SoldierHologram({
           ? Math.max(lip.micLevel, 0.22 + 0.10 * Math.sin(elapsed * 5.2))
           : lip.micLevel;
 
+      const syllableWave =
+        curPhase === 'speaking'
+          ? Math.max(0, 0.38 + 0.32 * Math.sin(elapsed * 13.5) + 0.22 * Math.cos(elapsed * 21.2))
+          : 0;
+      const effectiveJawOpen =
+        curPhase === 'speaking'
+          ? Math.max(lip.jawOpen, syllableWave)
+          : lip.jawOpen * 0.25;
+
       avatarMat.uniforms.uTime.value = elapsed;
       avatarMat.uniforms.uAssemble.value = easedAssemble;
-      avatarMat.uniforms.uJawOpen.value = lip.jawOpen;
-      avatarMat.uniforms.uGlowBoost.value = lip.glowBoost;
+      avatarMat.uniforms.uJawOpen.value = effectiveJawOpen;
+      avatarMat.uniforms.uGlowBoost.value =
+        curPhase === 'speaking' ? Math.max(lip.glowBoost, 0.35 + 0.2 * syllableWave) : lip.glowBoost;
       avatarMat.uniforms.uMicLevel.value = effectiveMic;
       avatarMat.uniforms.uThinking.value = thinkingSmooth;
       avatarMat.uniforms.uBargeIn.value = bargeInImpulseRef.current;

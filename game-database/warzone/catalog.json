@@ -1,0 +1,10 @@
+[
+  {
+    "id": "wz-rotation-gas",
+    "gameId": "warzone",
+    "category": "macro",
+    "title": "Late-Zone Pinwheel Rotation & High Ground",
+    "map": "Urzikstan",
+    "cacheTtlHours": 8
+  }
+]

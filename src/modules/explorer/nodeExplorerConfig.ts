@@ -98,14 +98,13 @@ export function filterExplorerNodes(
 export const DOMAIN_EXPLORER_CONFIGS: Record<DomainId, DomainExplorerConfig> = {
   gameria: {
     domainId: 'gameria',
-    externalUrl: 'https://aigameria.com',
     brandTitle: 'AIGAMERIA',
     versionBadge: 'V 2.11',
     contextBadge: 'PS5',
     personaCode: 'VANGUARD',
     allPrimaryLabel: 'All Games',
     gridTitle: 'All Games',
-    gridSubtitle: 'Live external AIGameria tactical studio.',
+    gridSubtitle: 'Unified AIGameria tactical coaching studio.',
     searchPlaceholder: 'Search skills, maps, tactics…',
     stageButtonLabel: 'Tactical Stage',
     primaryCtaLabel: 'Enter Coaching Room',

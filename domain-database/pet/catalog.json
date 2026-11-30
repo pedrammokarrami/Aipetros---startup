@@ -1,0 +1,18 @@
+[
+  {
+    "id": "pet-agility-recall",
+    "domainId": "pet",
+    "category": "training",
+    "title": "Positive-Reinforcement Recall & Agility Drill",
+    "species": "Dog",
+    "cacheTtlHours": 8
+  },
+  {
+    "id": "pet-playdate-parks",
+    "domainId": "pet",
+    "category": "social",
+    "title": "Fenced Dog Park & Vet Walk-In Radar",
+    "species": "Dog/Cat",
+    "cacheTtlHours": 8
+  }
+]

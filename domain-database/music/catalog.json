@@ -1,0 +1,18 @@
+[
+  {
+    "id": "mus-lofi-chain",
+    "domainId": "music",
+    "category": "studio",
+    "title": "Warm Analog Tape & Vinyl Mastering Chain",
+    "bpm": 88,
+    "cacheTtlHours": 8
+  },
+  {
+    "id": "mus-listening-room",
+    "domainId": "music",
+    "category": "social",
+    "title": "Synced Spatial Listening Room Queue",
+    "bpm": 112,
+    "cacheTtlHours": 8
+  }
+]

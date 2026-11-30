@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
   buildCellularPointCloud,
@@ -34,6 +35,9 @@ function extractWorldPositionsFromScene(root: THREE.Object3D): Float32Array {
   root.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
       const mesh = obj as THREE.Mesh;
+      if (/^(Eyelashes|Teeths\.upper|TeethsLower)$/i.test(mesh.name)) {
+        return;
+      }
       const posAttr = mesh.geometry?.getAttribute('position');
       if (posAttr && posAttr.count > 0) {
         meshes.push(mesh);
@@ -143,8 +147,16 @@ function extractWorldPositionsFromScene(root: THREE.Object3D): Float32Array {
   for (const mesh of meshes) {
     const pos = mesh.geometry.getAttribute('position');
     const mat = mesh.matrixWorld;
+    const skinned = (mesh as THREE.SkinnedMesh).isSkinnedMesh
+      ? (mesh as THREE.SkinnedMesh)
+      : null;
+    if (skinned) skinned.skeleton?.update();
     for (let i = 0; i < pos.count; i += stride) {
-      _vA.fromBufferAttribute(pos, i).applyMatrix4(mat);
+      _vA.fromBufferAttribute(pos, i);
+      if (skinned) {
+        skinned.applyBoneTransform(i, _vA);
+      }
+      _vA.applyMatrix4(mat);
       if (Number.isFinite(_vA.x) && Number.isFinite(_vA.y) && Number.isFinite(_vA.z)) {
         rawPoints.push(_vA.x, _vA.y, _vA.z);
       }
@@ -166,7 +178,10 @@ async function parseGlbArrayBufferToPointCloud(
     throw new Error('This 3D model file appears empty or corrupted.');
   }
 
+  const dracoLoader = new DRACOLoader();
+  dracoLoader.setDecoderPath('/draco/');
   const loader = new GLTFLoader();
+  loader.setDRACOLoader(dracoLoader);
   const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
     loader.parse(
       buffer,
@@ -196,8 +211,8 @@ async function parseGlbArrayBufferToPointCloud(
 
   const normalized = normalizeAvatarPointCloud(rawPositions);
   const cloud = buildCellularPointCloud(normalized.positions, {
-    minSpacing: normalized.isFullBody ? 0.0125 : 0.014,
-    maxPoints: 22000,
+    minSpacing: normalized.isFullBody ? 0.0155 : 0.0165,
+    maxPoints: 18500,
     seed: 4042,
     isFullBody: normalized.isFullBody,
   });

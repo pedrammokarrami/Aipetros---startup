@@ -1,0 +1,18 @@
+[
+  {
+    "id": "vid-noir-watchlist",
+    "domainId": "video",
+    "category": "curation",
+    "title": "Neo-Noir & Architectural Cinema Picks",
+    "format": "4K HDR",
+    "cacheTtlHours": 8
+  },
+  {
+    "id": "vid-watch-party",
+    "domainId": "video",
+    "category": "social",
+    "title": "Synced Watch Party & Scene Breakdown",
+    "format": "HLS/MP4",
+    "cacheTtlHours": 8
+  }
+]

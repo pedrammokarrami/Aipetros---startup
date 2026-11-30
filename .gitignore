@@ -1,10 +1,17 @@
 node_modules
 dist
 .env
+.env.*
+!.env.example
 
 # local data dir (SQLite database + runtime artifacts)
 .data/
-data/
+/data/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.db
 glb-pad/
 
 # Telegram bridge secrets

@@ -1,0 +1,18 @@
+[
+  {
+    "id": "cs2-mirage-a-exec",
+    "gameId": "cs2",
+    "category": "utility",
+    "title": "Mirage A-Site Smoke & Flash Execute",
+    "map": "de_mirage",
+    "cacheTtlHours": 8
+  },
+  {
+    "id": "cs2-ak47-spray",
+    "gameId": "cs2",
+    "category": "mechanics",
+    "title": "AK-47 10-Bullet Counter-Strafe Control",
+    "map": "aim_botz",
+    "cacheTtlHours": 8
+  }
+]

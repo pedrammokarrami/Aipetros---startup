@@ -161,6 +161,8 @@ export class StudioSceneController {
   private currentTimeMs = 0;
   private prevEvaluatedMs: number | null = null;
   private hardwareInputs: Record<string, { value: number; color: string }> = {};
+  private raycaster = new THREE.Raycaster();
+  private activePointerMesh: string | null = null;
   private springTilt: Spring3DState = createSpring3DState();
   private showcaseSpring: Spring3DState = createSpring3DState();
   private liftSpring: SpringState = { value: 0, velocity: 0 };
@@ -318,6 +320,9 @@ export class StudioSceneController {
       this.resizeObserver.observe(this.container);
     }
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.addEventListener('pointerdown', this.handleCanvasPointerDown);
+    window.addEventListener('pointerup', this.handleCanvasPointerUp);
+    window.addEventListener('pointercancel', this.handleCanvasPointerUp);
 
     this.requestRender();
   }
@@ -1571,6 +1576,31 @@ export class StudioSceneController {
     this.requestRender();
   };
 
+  private handleCanvasPointerDown = (e: PointerEvent) => {
+    if (this.destroyed || this.pickableMeshes.length === 0) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+      -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.pickableMeshes, false);
+    const btnHit = hits.find((h) =>
+      /^(BTN_|KEY_|STICK_|DPAD_|TOUCHPAD)/i.test(h.object.name),
+    );
+    if (!btnHit) return;
+    this.activePointerMesh = btnHit.object.name;
+    this.hardwareInputs[this.activePointerMesh] = { value: 1, color: '#38bdf8' };
+    this.requestRender();
+  };
+
+  private handleCanvasPointerUp = () => {
+    if (!this.activePointerMesh) return;
+    delete this.hardwareInputs[this.activePointerMesh];
+    this.activePointerMesh = null;
+    this.requestRender();
+  };
+
   private handleContextLost = (e: Event) => {
     e.preventDefault();
   };
@@ -1584,6 +1614,9 @@ export class StudioSceneController {
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.removeEventListener('pointerdown', this.handleCanvasPointerDown);
+    window.removeEventListener('pointerup', this.handleCanvasPointerUp);
+    window.removeEventListener('pointercancel', this.handleCanvasPointerUp);
 
     this.clearCurrentDevice();
     this.clearBackgroundMonument();

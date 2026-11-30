@@ -948,6 +948,72 @@ export function registerV1RoutesWithFallback(app: Express, upstreamOrigin: strin
     res.json({ success: true, data: { games: GAMES, categories: CATEGORIES } });
   });
 
+  app.get('/api/v1/suggestions', async (req, res) => {
+    if (await tryProxy(req, res)) return;
+    const q = String(req.query.q ?? '').trim().toLowerCase();
+    if (q.length < 2) {
+      res.json({ success: true, data: { suggestions: [], items: [] } });
+      return;
+    }
+    type SuggestionItem = {
+      id: string;
+      title: string;
+      gameId: string;
+      gameName: string;
+      topicId: string;
+      category: string;
+      modes: Array<'video' | 'controller' | 'tactics'>;
+      rating: number;
+    };
+    const pool: SuggestionItem[] = [];
+    for (const s of SKILLS) {
+      const game = findGame(s.gameId);
+      const gameName = game ? game.name?.en || game.shortName : s.gameId;
+      const skillTitle = s.title?.en || s.code;
+      const modes: Array<'video' | 'controller' | 'tactics'> = [];
+      if (s.videoUrl) modes.push('video');
+      if (s.controllerSequences && Object.keys(s.controllerSequences).length > 0) {
+        modes.push('controller');
+      }
+      if (s.stageCommand) modes.push('tactics');
+      const rating = Math.min(99, 88 + (s.durationSec ? Math.min(10, Math.round(s.durationSec / 6)) : 4));
+
+      pool.push({
+        id: `${s.id}-main`,
+        title: `${skillTitle} — ${gameName}`,
+        gameId: s.gameId,
+        gameName,
+        topicId: s.id,
+        category: s.category,
+        modes,
+        rating,
+      });
+      for (const [qpIdx, qp] of (s.quickPrompts ?? []).entries()) {
+        if (qp?.en) {
+          pool.push({
+            id: `${s.id}-qp-${qpIdx}`,
+            title: `${qp.en} (${gameName})`,
+            gameId: s.gameId,
+            gameName,
+            topicId: s.id,
+            category: s.category,
+            modes,
+            rating,
+          });
+        }
+      }
+    }
+    const matched = pool.filter(
+      (item) =>
+        item.title.toLowerCase().includes(q) ||
+        item.gameName.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q),
+    );
+    const items = (matched.length > 0 ? matched : pool).slice(0, 5);
+    const suggestions = items.map((i) => i.title);
+    res.json({ success: true, data: { suggestions, items } });
+  });
+
   app.get('/api/v1/games/:gameId', async (req, res) => {
     if (await tryProxy(req, res)) return;
     const game = findGame(String(req.params.gameId));

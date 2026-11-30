@@ -1,0 +1,10 @@
+[
+  {
+    "id": "dota2-roshan-timing",
+    "gameId": "dota2",
+    "category": "macro",
+    "title": "Tormentor & Roshan Day/Night Window",
+    "role": "Pos 1/2",
+    "cacheTtlHours": 8
+  }
+]

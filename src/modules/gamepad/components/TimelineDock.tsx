@@ -433,10 +433,21 @@ export function TimelineDock({
                   blockColor = '#f43f5e';
                 }
 
-                const meshLabel = String(evt.target_mesh ?? evt.label ?? '').replace(
+                const rawMeshLabel = String(evt.target_mesh ?? evt.label ?? '').replace(
                   /^(BTN_|KEY_|TOUCH_)/,
                   '',
                 );
+                const COMPACT_LABELS: Record<string, string> = {
+                  CROSS: '✕',
+                  CIRCLE: '○',
+                  SQUARE: '□',
+                  TRIANGLE: '△',
+                  DPAD_UP: '↑',
+                  DPAD_DOWN: '↓',
+                  DPAD_LEFT: '←',
+                  DPAD_RIGHT: '→',
+                };
+                const meshLabel = COMPACT_LABELS[rawMeshLabel] ?? rawMeshLabel;
 
                 return (
                   <div

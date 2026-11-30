@@ -44,6 +44,15 @@ export function ControllerGuideStage({
     return map;
   }, [sequences, skill.id, skill.code]);
 
+  const resolvedModels = useMemo(
+    () => ({
+      ps5: { deviceGlbUrl: '/models/ps5-dualsense-rigged.glb' },
+      xbox: { deviceGlbUrl: '/models/xbox-controller-rigged.glb' },
+      ...(controllerPayload?.models ?? {}),
+    }),
+    [controllerPayload?.models],
+  );
+
   if (!sequences) {
     return null;
   }
@@ -59,7 +68,7 @@ export function ControllerGuideStage({
         initialDevice={device}
         initialMode={mode}
         sequences={sequences}
-        models={controllerPayload?.models}
+        models={resolvedModels}
         presets={skillPresets}
         autoPlay={true}
         onDeviceChange={onChangeDevice}

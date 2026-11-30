@@ -2,6 +2,15 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import { IsometricStudioCanvas } from './modules/isometric/IsometricStudioCanvas';
 import { ConsumerDomainBar } from './modules/isometric/components/ConsumerDomainBar';
+import { RoomZoneSwitcher } from './modules/isometric/components/RoomZoneSwitcher';
+import {
+  GameriaMultiModeView,
+  type GameriaSuggestionItem,
+} from './modules/gameria/GameriaMultiModeView';
+import { AvaHologramDrawer } from './components/AvaHologramDrawer';
+import { TIMING_PRESETS } from './services/timingSimulator';
+import type { AvaStatus } from './state/appMachine';
+import { getRoomsForDomain } from './modules/isometric/roomAssetManifest';
 import { ConsumerVoiceSearchDock } from './modules/isometric/components/ConsumerVoiceSearchDock';
 import { ConsumerResultPanel } from './modules/isometric/components/ConsumerResultPanel';
 import {
@@ -26,11 +35,22 @@ import { DomainNodeExplorer } from './modules/explorer/DomainNodeExplorer';
 import { shouldTriggerExplorer } from './modules/explorer/nodeExplorerConfig';
 
 export default function App() {
+  const isExclusiveGameriaHost =
+    typeof window !== 'undefined' &&
+    /(^|\.)(ai-gamer\.com|aigameria\.com)$/i.test(window.location.hostname);
+
   const initialSocialRoute =
     typeof window !== 'undefined' ? parseSocialRouteFromHash(window.location.hash) : null;
 
-  const [activeDomainId, setActiveDomainId] = useState<DomainId>(
-    initialSocialRoute ? getDomainForSocialSpace(initialSocialRoute.spaceId) : 'medical',
+  const defaultDomainId: DomainId = isExclusiveGameriaHost
+    ? 'gameria'
+    : initialSocialRoute
+      ? getDomainForSocialSpace(initialSocialRoute.spaceId)
+      : 'medical';
+
+  const [activeDomainId, setActiveDomainId] = useState<DomainId>(defaultDomainId);
+  const [activeRoomId, setActiveRoomId] = useState<string>(
+    () => getRoomsForDomain(defaultDomainId)[0].id,
   );
   const [activeSocialRoute, setActiveSocialRoute] = useState<ParsedSocialRoute | null>(
     initialSocialRoute,
@@ -39,10 +59,16 @@ export default function App() {
   const [explorerQuery, setExplorerQuery] = useState<string | null>(null);
   const [searchResetNonce, setSearchResetNonce] = useState<number>(0);
   const [isLauncherOpen, setIsLauncherOpen] = useState<boolean>(false);
+  const [isStageReady, setIsStageReady] = useState<boolean>(false);
+  const [activeGameriaCard, setActiveGameriaCard] = useState<GameriaSuggestionItem | null>(null);
+  const [isHoloDrawerOpen, setIsHoloDrawerOpen] = useState<boolean>(false);
+  const [avaStatus, setAvaStatus] = useState<AvaStatus>('idle');
+  const [holoReloadNonce, setHoloReloadNonce] = useState<number>(1);
   const [cameraFocus, setCameraFocus] = useState<CameraFocus>('assistant');
   const [isListening, setIsListening] = useState<boolean>(false);
   const [hologramTriggerNonce, setHologramTriggerNonce] = useState<number>(1);
   const [result, setResult] = useState<ConsumerExecutionResult | null>(null);
+  const [prefillPrompt, setPrefillPrompt] = useState<{ id: number; query: string } | null>(null);
 
   // Sync browser back/forward navigation with #/pet-social[/view], #/travel-social[/view], #/medical-social[/view]
   useEffect(() => {
@@ -105,12 +131,14 @@ export default function App() {
 
   const handleSelectDomain = (nextId: DomainId) => {
     setActiveDomainId(nextId);
+    setActiveRoomId(getRoomsForDomain(nextId)[0].id);
     setActiveSubWorld(null);
     setActiveSocialRoute(null);
     setExplorerQuery(null);
     setSearchResetNonce((n) => n + 1);
     syncHash(null);
     setResult(null);
+    setActiveGameriaCard(null);
     setIsListening(false);
     setHologramTriggerNonce((n) => n + 1);
   };
@@ -147,6 +175,9 @@ export default function App() {
   };
 
   const handleMainRoomQueryChange = (nextValue: string) => {
+    if (activeDomainId === 'gameria' && activeRoomId === 'pro-command') {
+      return;
+    }
     if (shouldTriggerExplorer(nextValue)) {
       setIsListening(false);
       setResult(null);
@@ -188,7 +219,7 @@ export default function App() {
 
   return (
     <main className="relative h-dvh w-screen overflow-hidden bg-[#0c1117] text-slate-100">
-      {/* Persistent Single-Mount 3D Atmospheric Space & Rising Bottom-to-Top GLB Hologram (fades cleanly when Explorer is active) */}
+      {/* Persistent Single-Mount 3D Atmospheric Space & Living Clothed Characters (fades cleanly when Explorer is active) */}
       <div
         className={`absolute inset-0 transition-opacity duration-300 ${
           isInExplorer ? 'pointer-events-none opacity-0' : 'opacity-100'
@@ -196,11 +227,26 @@ export default function App() {
       >
         <IsometricStudioCanvas
           domain={activeDomain}
+          roomId={activeRoomId}
           cameraFocus={cameraFocus}
           isListening={isListening}
           hologramTriggerNonce={hologramTriggerNonce}
+          onStageReady={setIsStageReady}
         />
       </div>
+
+      {/* Strict Global Loading Gate until .glb models, textures, backdrop, and UI data are ready */}
+      {isInMainRoom && !isStageReady && (
+        <div
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-[#060911] px-6 text-center"
+          data-testid="global-loading-gate"
+        >
+          <div className="h-9 w-9 animate-spin rounded-full border-2 border-cyan-400/25 border-t-cyan-400" />
+          <p className="text-xs font-semibold tracking-[0.16em] text-slate-200 uppercase">
+            Loading {activeDomain.shortName} Stage…
+          </p>
+        </div>
+      )}
 
       {/* Minimal Top Domain Switcher + Integrated VisionOS Multi-World Launcher Trigger (Zero Floating Side Buttons) */}
       {isInMainRoom && (
@@ -208,6 +254,7 @@ export default function App() {
           activeDomain={activeDomain}
           cameraFocus={cameraFocus}
           isLauncherOpen={isLauncherOpen}
+          exclusiveGameria={isExclusiveGameriaHost}
           onSelectDomain={handleSelectDomain}
           onToggleCameraFocus={() =>
             setCameraFocus((prev) => (prev === 'assistant' ? 'overview' : 'assistant'))
@@ -216,11 +263,11 @@ export default function App() {
         />
       )}
 
-      {/* Subtle Floating Hologram Guide Caption (strictly in top safe zone above room ceiling) */}
+      {/* Subtle Floating Hologram Guide Caption + Room/Zone Switcher Pill (strictly in top safe zone) */}
       {isInMainRoom && !result && !isLauncherOpen && (
-        <div className="pointer-events-none fixed inset-x-0 top-[66px] z-20 flex justify-center px-4 sm:top-[74px]">
+        <div className="pointer-events-none fixed inset-x-0 top-[64px] z-20 flex flex-col items-center gap-2 px-4 sm:top-[72px]">
           <div
-            className="max-w-[440px] rounded-2xl border border-white/10 bg-[#10141C]/90 px-3.5 py-2 text-center shadow-[0_12px_28px_rgba(0,0,0,0.42)]"
+            className="max-w-[440px] rounded-2xl border border-white/12 bg-[#0b101b]/70 px-3.5 py-2 text-center shadow-[0_12px_28px_rgba(0,0,0,0.42)] backdrop-blur-xl"
             data-testid="assistant-greeting"
           >
             <div
@@ -233,6 +280,15 @@ export default function App() {
               {activeDomain.greeting}
             </p>
           </div>
+          <RoomZoneSwitcher
+            domainId={activeDomainId}
+            activeRoomId={activeRoomId}
+            accentHex={activeDomain.accentHex}
+            onSelectRoom={(nextRoomId) => {
+              setActiveRoomId(nextRoomId);
+              setCameraFocus('assistant');
+            }}
+          />
         </div>
       )}
 
@@ -259,6 +315,7 @@ export default function App() {
           suggestions={activeSuggestions}
           isListening={isListening}
           resetDraftNonce={searchResetNonce}
+          prefillPrompt={prefillPrompt}
           onSetListening={setIsListening}
           onQueryChange={handleMainRoomQueryChange}
           onSubmitQuery={handleSubmitQuery}
@@ -266,6 +323,52 @@ export default function App() {
             setIsListening(false);
             handleSelectTask(task);
           }}
+          onSelectGameriaSuggestion={(item) => {
+            setIsListening(false);
+            setResult(null);
+            setActiveGameriaCard(item);
+          }}
+          onOpenHologramVoice={() => {
+            setIsListening(true);
+            setAvaStatus('speaking');
+            setHoloReloadNonce((n) => n + 1);
+            setIsHoloDrawerOpen(true);
+          }}
+        />
+      )}
+
+      {/* Live Holographic .glb Avatar Overlay (Aipetros-live-avatar-hologram) reusing active page character .glb */}
+      <AvaHologramDrawer
+        open={isHoloDrawerOpen}
+        status={avaStatus}
+        language="en"
+        activeGame={null}
+        activeSkill={null}
+        avaGameId={activeDomainId === 'gameria' ? 'fc27' : 'cs2'}
+        characterGlbUrl={
+          (
+            getRoomsForDomain(activeDomainId).find((r) => r.id === activeRoomId) ??
+            getRoomsForDomain(activeDomainId)[0]
+          )?.slots[0]?.glbUrl ?? '/models/characters/kristi.glb'
+        }
+        messages={[]}
+        timingProfile={{ presetId: 'live', ...TIMING_PRESETS.live }}
+        reloadNonce={holoReloadNonce}
+        autoSpeakText={activeDomain.greeting}
+        onClose={() => {
+          setIsHoloDrawerOpen(false);
+          setIsListening(false);
+        }}
+        onStatusChange={setAvaStatus}
+        onHologramReadyChange={() => {}}
+        onRecordMessages={() => {}}
+      />
+
+      {/* Conditional 3-Mode AIGameria View (Video / Controller Timed Button Guide / Tactical Motion Graphic) */}
+      {isInMainRoom && activeGameriaCard && (
+        <GameriaMultiModeView
+          selection={activeGameriaCard}
+          onClose={() => setActiveGameriaCard(null)}
         />
       )}
 

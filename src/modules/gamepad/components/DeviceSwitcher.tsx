@@ -26,11 +26,11 @@ function DeviceIcon({ id }: { id: DeviceType }) {
 
 export function DeviceSwitcher({ activeDevice, onSelect }: DeviceSwitcherProps) {
   return (
-    <header className="absolute top-3 sm:top-4 inset-x-0 z-20 flex justify-center px-2 sm:px-3 pointer-events-none">
+    <header className="absolute top-2.5 sm:top-4 inset-x-0 z-20 flex justify-center px-2 sm:px-3 pointer-events-none">
       <nav
         aria-label="Select controller platform"
         role="tablist"
-        className="vision-glass pointer-events-auto inline-flex items-center gap-0.5 sm:gap-1 p-1 sm:p-1.5 rounded-full max-w-full overflow-x-auto studio-scroll"
+        className="vision-glass pointer-events-auto inline-flex items-center gap-0.5 sm:gap-1 p-1 sm:p-1.5 rounded-full max-w-[calc(100vw-1rem)] overflow-x-auto no-scrollbar studio-scroll"
       >
         {DEVICE_PLATFORMS.map((platform) => {
           const isActive = platform.id === activeDevice;
@@ -42,7 +42,7 @@ export function DeviceSwitcher({ activeDevice, onSelect }: DeviceSwitcherProps) 
               aria-selected={isActive}
               aria-label={`Select ${platform.brandName} — ${platform.subtitle}`}
               onClick={() => onSelect(platform.id)}
-              className={`relative flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-1.5 sm:py-2 rounded-full text-[11px] sm:text-[13px] font-medium transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${
+              className={`relative flex items-center gap-1 sm:gap-2 px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-full text-[11px] sm:text-[13px] font-medium transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${
                 isActive
                   ? 'vision-pill-active text-white'
                   : 'text-slate-300/80 hover:text-white hover:bg-white/[0.06] border border-transparent'

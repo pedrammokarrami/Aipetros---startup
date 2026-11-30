@@ -19,7 +19,10 @@ import {
 import { fetchAvaConfig, resolveAssetUrl } from '../services/aigameriaApi';
 import { delayWithAbort, type TimingSimulationProfile } from '../services/timingSimulator';
 import { SoldierHologram } from '../modules/hologram/components/SoldierHologram';
-import { HologramAudioEngine } from '../modules/hologram/utils/audioEngine';
+import {
+  HologramAudioEngine,
+  type TtsTelemetry,
+} from '../modules/hologram/utils/audioEngine';
 import type { PointCloudData } from '../modules/hologram/utils/pointCloud';
 import { loadGlbUrlToPointCloud } from '../modules/hologram/utils/glbLoader';
 import {
@@ -52,6 +55,8 @@ interface AvaHologramDrawerProps {
   activeGame: GameDefinition | null;
   activeSkill: SkillSummary | null;
   avaGameId: string | null;
+  /** Active page/room character .glb URL so Voice Hologram reuses the exact same character */
+  characterGlbUrl?: string;
   messages: CoachMessage[];
   timingProfile: TimingSimulationProfile;
   reloadNonce: number;
@@ -123,6 +128,7 @@ export function AvaHologramDrawer({
   activeGame,
   activeSkill,
   avaGameId,
+  characterGlbUrl,
   timingProfile,
   reloadNonce,
   autoSpeakText,
@@ -170,6 +176,9 @@ export function AvaHologramDrawer({
   onCloseRef.current = onClose;
 
   const audioEngine = useMemo(() => new HologramAudioEngine(), []);
+  const [ttsTelemetry, setTtsTelemetry] = useState<TtsTelemetry>(() =>
+    audioEngine.getTelemetry(),
+  );
   const pipelineService = useMemo(() => new VoicePipelineService(), []);
 
   const baseMood = useMemo(() => deriveHologramVisualMood(persona), [persona]);
@@ -363,7 +372,7 @@ export function AvaHologramDrawer({
           setPersona((prev) => ({ ...prev, tone: cfg.personaTone as VoicePersonaState['tone'] }));
         }
 
-        const resolvedGlbUrl = resolveAssetUrl(cfg.glbUrl);
+        const resolvedGlbUrl = resolveAssetUrl(characterGlbUrl || cfg.glbUrl);
         const cacheKey = `${avaGameId}::${cfg.styleKey}::${resolvedGlbUrl}`;
 
         if (loadedKeyRef.current === cacheKey && pointCloud) {
@@ -443,9 +452,9 @@ export function AvaHologramDrawer({
     async (
       replyText: string,
       resolvedLang: ResolvedLanguage,
-      routingPlan: Awaited<ReturnType<VoicePipelineService['sendTurn']>>['routingPlan'],
+      _routingPlan?: Awaited<ReturnType<VoicePipelineService['sendTurn']>>['routingPlan'],
     ) => {
-      const segments = splitSubtitleSegments(replyText, 110);
+      const segments = splitSubtitleSegments(replyText, 72);
       showTransientSubtitle(segments[0] ?? replyText, resolvedLang, 'speech', 0);
       setPhase('speaking');
 
@@ -456,63 +465,64 @@ export function AvaHologramDrawer({
       };
 
       const curPersona = personaRef.current;
+      audioEngine.unlock();
       try {
-        const tts = await pipelineService.synthesizeSpeech({
+        const routingPlan = _routingPlan ?? {
+          primaryEngine: resolvedLang === 'fa' ? 'f5-tts-persian' : 'cosyvoice2',
+          fallbackChain: ['browser-speech'],
+          geminiVoice: apiVoiceNameRef.current ?? 'Kore',
+          styleDirective: avaConfig?.styleKey ?? 'story',
+          usesZeroShotCloning: false,
+        };
+        const synth = await pipelineService.synthesizeSpeech({
           text: replyText,
           lang: resolvedLang,
           persona: curPersona,
           routingPlan,
-          voiceNameOverride: apiVoiceNameRef.current,
+          voiceNameOverride: apiVoiceNameRef.current ?? routingPlan.geminiVoice,
         });
-        if (tts.audioBase64) {
-          await audioEngine.playBase64Audio(tts.audioBase64, updateSegment, {
+        if (synth.audioBase64 && synth.mode === 'audio') {
+          setTtsTelemetry({
+            ttsMode: 'webaudio',
+            voiceSelected: `Server TTS (${routingPlan.primaryEngine})`,
+            voiceLang: resolvedLang === 'fa' ? 'fa-IR' : 'en-US',
+            audioActive: true,
+            lang: resolvedLang,
+            error: null,
+          });
+          await audioEngine.playBase64Audio(synth.audioBase64, updateSegment, {
             speed: curPersona.speed,
             pitch: curPersona.pitch,
             lang: resolvedLang,
           });
-          setPhase((cur) => (cur === 'speaking' ? 'idle' : cur));
-          showTransientSubtitle(
-            segments[segments.length - 1] ?? replyText,
-            resolvedLang,
-            'speech',
-            3600,
-          );
+          setTtsTelemetry((prev) => ({ ...prev, ttsMode: 'idle', audioActive: false }));
           return;
         }
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-      }
-
-      try {
         await audioEngine.speakWithSpeechSynthesis(replyText, resolvedLang, updateSegment, {
           speed: curPersona.speed,
           pitch: curPersona.pitch,
           lang: resolvedLang,
+          onTelemetry: setTtsTelemetry,
         });
       } finally {
         setPhase((cur) => (cur === 'speaking' ? 'idle' : cur));
-        showTransientSubtitle(
-          segments[segments.length - 1] ?? replyText,
-          resolvedLang,
-          'speech',
-          3600,
-        );
+        showTransientSubtitle('', resolvedLang, 'speech', 0);
       }
     },
-    [audioEngine, pipelineService, showTransientSubtitle],
+    [audioEngine, showTransientSubtitle],
   );
 
   // Auto-speak API-provided voice walkthrough explanation once style-matched .GLB is ready & open
   useEffect(() => {
     const trimmed = autoSpeakText?.trim();
     if (!open || !trimmed || modelMode !== 'glb') return;
-    onAutoSpeakConsumed?.();
     const detectedLang = detectMultilingualLanguage(
       trimmed,
       'auto',
       language === 'fa' ? 'fa' : 'en',
     );
     const timer = window.setTimeout(() => {
+      onAutoSpeakConsumed?.();
       void speakWithHologram(trimmed, detectedLang, {
         primaryEngine: detectedLang === 'fa' ? 'f5-tts-persian' : 'cosyvoice2',
         fallbackChain: ['browser-speech'],
@@ -522,7 +532,7 @@ export function AvaHologramDrawer({
       });
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [autoSpeakText, language, modelMode, onAutoSpeakConsumed, open, speakWithHologram]);
+  }, [autoSpeakText, avaConfig?.styleKey, language, modelMode, onAutoSpeakConsumed, open, speakWithHologram]);
 
   const sendMessage = useCallback(
     async (rawPrompt: string) => {
@@ -533,8 +543,18 @@ export function AvaHologramDrawer({
       audioEngine.stop();
       pipelineService.interrupt();
 
+      const userLang = detectMultilingualLanguage(
+        trimmed,
+        'auto',
+        language === 'fa' ? 'fa' : 'en',
+      );
       setPhase('thinking');
-      showTransientSubtitle('Thinking...', 'en', 'interim', 0);
+      showTransientSubtitle(
+        userLang === 'fa' ? 'در حال فکر کردن...' : 'Thinking...',
+        userLang,
+        'interim',
+        0,
+      );
 
       const gameLabel =
         (activeGame ? resolveLocalizedText(activeGame.name, 'en') : '') ||
@@ -553,8 +573,8 @@ export function AvaHologramDrawer({
         contextLines.push(`Avatar Style: ${avaConfig.styleKey}.`);
       }
       contextLines.push(
-        language && language !== 'en'
-          ? `Selected UI language code is "${language}". Match the user's spoken/written language naturally.`
+        userLang !== 'en'
+          ? `User language is "${userLang}". Respond concisely in the exact same language.`
           : 'Respond concisely in clear English.',
       );
 
@@ -566,19 +586,33 @@ export function AvaHologramDrawer({
           contextNote: contextLines.join(' '),
         });
 
+        const replyText =
+          turn.reply?.trim() ||
+          (userLang === 'fa'
+            ? `پیام شما دریافت شد: «${trimmed}». آماده‌ام درباره تاکتیک‌ها و کنترل‌های ${gameLabel} کمکتان کنم.`
+            : `Got it: "${trimmed}". I'm ready to help with ${gameLabel} tactics and controls.`);
+        const replyLang = detectMultilingualLanguage(replyText, turn.lang, userLang);
+
         historyRef.current = [
           ...historyRef.current.slice(-8),
           { role: 'user', text: trimmed },
-          { role: 'model', text: turn.reply },
+          { role: 'model', text: replyText },
         ];
-        onRecordMessages(trimmed, turn.reply);
-        await speakWithHologram(turn.reply, turn.lang, turn.routingPlan);
+        onRecordMessages(trimmed, replyText);
+        await speakWithHologram(replyText, replyLang, turn.routingPlan);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
-        const fallbackMsg =
-          err instanceof Error ? err.message : 'Unable to reach live voice service.';
-        showTransientSubtitle(fallbackMsg, 'en', 'error', 5000);
-        setPhase('idle');
+        const offlineReply =
+          userLang === 'fa'
+            ? `پیام شما را شنیدم: «${trimmed}». در حالت آفلاین هم می‌توانم درباره ${gameLabel} راهنمایی‌تان کنم.`
+            : `I heard you: "${trimmed}". Even offline, I can guide you through ${gameLabel} tactics and inputs.`;
+        historyRef.current = [
+          ...historyRef.current.slice(-8),
+          { role: 'user', text: trimmed },
+          { role: 'model', text: offlineReply },
+        ];
+        onRecordMessages(trimmed, offlineReply);
+        await speakWithHologram(offlineReply, userLang);
       }
     },
     [
@@ -618,6 +652,7 @@ export function AvaHologramDrawer({
         'error',
         4500,
       );
+      document.getElementById('hologram-chat-input')?.focus();
       return;
     }
 
@@ -658,6 +693,7 @@ export function AvaHologramDrawer({
           'error',
           4500,
         );
+        document.getElementById('hologram-chat-input')?.focus();
       };
 
       recognition.onend = () => {
@@ -716,6 +752,10 @@ export function AvaHologramDrawer({
       data-ava-style-key={avaConfig?.styleKey ?? ''}
       data-ava-animation-state={avaConfig?.animationState ?? ''}
       data-ava-glb-url={avaConfig?.glbUrl ?? ''}
+      data-tts-mode={ttsTelemetry.ttsMode}
+      data-tts-voice={ttsTelemetry.voiceSelected ?? ''}
+      data-audio-active={ttsTelemetry.audioActive ? 'true' : 'false'}
+      data-tts-error={ttsTelemetry.error ?? ''}
       initial={{ opacity: 0, y: 56, scale: 0.985 }}
       animate={
         stageOpen
@@ -763,25 +803,35 @@ export function AvaHologramDrawer({
         transition={SPRINGS.sheet}
         className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex flex-col items-center gap-3 px-3 pb-5 sm:px-6 sm:pb-7"
       >
-        {subtitleText && (
-          <div
-            data-testid="floating-subtitle"
-            dir={subtitleDir}
-            role="status"
-            aria-live="polite"
-            className={`pointer-events-auto max-w-[min(600px,92vw)] rounded-2xl px-4 py-2 text-center text-sm leading-relaxed sm:text-[15px] ${
-              subtitleDir === 'rtl' ? 'font-bilingual-rtl' : 'font-bilingual-ltr'
-            } ${
-              subtitleTone === 'error'
-                ? 'bg-[#2a0c16]/85 text-rose-100 ring-1 ring-rose-400/35'
-                : subtitleTone === 'interim'
-                  ? 'bg-[#030a14]/75 text-cyan-100/85'
-                  : 'bg-[#030a14]/82 text-[#eefbff] shadow-[0_6px_28px_rgba(0,0,0,0.65)]'
+        {/* Live Voice Status Pill (ChatGPT/Grok voice-mode style, zero paragraph bloat) */}
+        <div
+          data-testid="floating-subtitle"
+          dir={subtitleDir}
+          role="status"
+          aria-live="polite"
+          className="pointer-events-auto flex max-w-[min(420px,90vw)] items-center gap-2 rounded-full border border-cyan-300/25 bg-[#030a14]/78 px-4 py-1.5 text-center text-xs font-medium text-cyan-100 shadow-[0_6px_24px_rgba(0,0,0,0.55)] backdrop-blur-xl"
+        >
+          <span
+            className={`h-2 w-2 shrink-0 rounded-full ${
+              phase === 'speaking'
+                ? 'animate-ping bg-cyan-400'
+                : phase === 'listening' || phase === 'barge_in'
+                  ? 'animate-pulse bg-emerald-400'
+                  : phase === 'thinking'
+                    ? 'animate-pulse bg-amber-400'
+                    : 'bg-cyan-400/50'
             }`}
-          >
-            {subtitleText}
-          </div>
-        )}
+          />
+          <span className="truncate">
+            {phase === 'speaking'
+              ? subtitleText || 'Speaking…'
+              : phase === 'listening' || phase === 'barge_in'
+                ? subtitleText || 'Listening…'
+                : phase === 'thinking'
+                  ? 'Thinking…'
+                  : 'Live Voice Ready'}
+          </span>
+        </div>
 
         <form
           onSubmit={handleSubmit}

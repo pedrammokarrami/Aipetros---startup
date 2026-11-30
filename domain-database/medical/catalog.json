@@ -1,0 +1,18 @@
+[
+  {
+    "id": "med-triage-checklist",
+    "domainId": "medical",
+    "category": "triage",
+    "title": "Non-Diagnostic Symptom & Hydration Checklist",
+    "safeMode": true,
+    "cacheTtlHours": 8
+  },
+  {
+    "id": "med-24h-pharmacy",
+    "domainId": "medical",
+    "category": "radar",
+    "title": "24-Hour Pharmacy & Urgent Care Finder",
+    "safeMode": true,
+    "cacheTtlHours": 8
+  }
+]

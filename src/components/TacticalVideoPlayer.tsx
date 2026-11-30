@@ -134,11 +134,24 @@ export function TacticalVideoPlayer({
     return () => window.clearInterval(id);
   }, [activeSource, isPlaying, playbackRate, duration]);
 
+  const [isExpandedFallback, setIsExpandedFallback] = useState(false);
+
   useEffect(() => {
-    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const onFs = () => {
+      const active = Boolean(
+        document.fullscreenElement ||
+          (document as unknown as { webkitFullscreenElement?: Element | null })
+            .webkitFullscreenElement,
+      );
+      setIsFullscreen(active || isExpandedFallback);
+    };
     document.addEventListener('fullscreenchange', onFs);
-    return () => document.removeEventListener('fullscreenchange', onFs);
-  }, []);
+    document.addEventListener('webkitfullscreenchange', onFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFs);
+      document.removeEventListener('webkitfullscreenchange', onFs);
+    };
+  }, [isExpandedFallback]);
 
   const handleSeek = useCallback(
     (nextTime: number) => {
@@ -152,12 +165,45 @@ export function TacticalVideoPlayer({
   );
 
   const handleToggleFullscreen = useCallback(() => {
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
-    } else {
-      containerRef.current?.requestFullscreen?.().catch(() => {});
+    const doc = document as unknown as {
+      fullscreenElement?: Element | null;
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void>;
+    };
+    const el = containerRef.current as
+      | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> })
+      | null;
+
+    if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+      setIsExpandedFallback(false);
+      setIsFullscreen(false);
+      if (document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      } else {
+        doc.webkitExitFullscreen?.().catch(() => {});
+      }
+      return;
     }
-  }, []);
+
+    if (isExpandedFallback) {
+      setIsExpandedFallback(false);
+      setIsFullscreen(false);
+      return;
+    }
+
+    const req = el?.requestFullscreen?.() ?? el?.webkitRequestFullscreen?.();
+    if (req && typeof req.then === 'function') {
+      req
+        .then(() => setIsFullscreen(true))
+        .catch(() => {
+          setIsExpandedFallback(true);
+          setIsFullscreen(true);
+        });
+    } else {
+      setIsExpandedFallback(true);
+      setIsFullscreen(true);
+    }
+  }, [isExpandedFallback]);
 
   const activeChapter = useMemo(() => {
     let current = chapters[0];
@@ -268,8 +314,21 @@ export function TacticalVideoPlayer({
       data-game-id={skill.gameId}
       data-stage-mode={stageCommand?.mode ?? 'stream'}
       data-cache-ttl={ttlSeconds}
-      className="relative h-full w-full overflow-hidden rounded-2xl bg-[#07090D]"
+      className={
+        isExpandedFallback
+          ? 'fixed inset-0 z-50 h-dvh w-screen overflow-hidden bg-[#0a0c0e]'
+          : 'relative h-full w-full overflow-hidden rounded-2xl border border-amber-400/20 bg-gradient-to-br from-[#19140c] via-[#0c1216] to-[#07090d] shadow-[0_0_45px_rgba(245,158,11,0.10)]'
+      }
     >
+      {/* Subtle Uncharted-inspired expedition compass/grid atmosphere */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 opacity-25"
+        style={{
+          backgroundImage:
+            'radial-gradient(circle at 20% 20%, rgba(245,158,11,0.16), transparent 55%), radial-gradient(circle at 80% 80%, rgba(20,184,166,0.12), transparent 55%)',
+        }}
+      />
       <ProjectionScreen
         embedded
         source={activeSource}

@@ -37,6 +37,7 @@ import {
   type ExplorerLangCode,
   type ExplorerNodeItem,
 } from './nodeExplorerConfig';
+import { AigameriaWorkspace } from './AigameriaWorkspace';
 
 interface SpeechRecognitionAlternative {
   transcript: string;
@@ -271,8 +272,27 @@ export const DomainNodeExplorer: React.FC<DomainNodeExplorerProps> = ({
     e.target.value = '';
   };
 
+  if (domainId === 'gameria') {
+    return (
+      <motion.section
+        key="unified-aigameria-workspace"
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: 10 }}
+        transition={{ duration: 0.26 }}
+        className="fixed inset-0 z-40 flex flex-col bg-[#06080c] text-slate-100"
+      >
+        <AigameriaWorkspace
+          initialQuery={initialQuery}
+          onReturnToRoom={onReturnToRoom}
+          onOpenWorlds={onOpenWorlds}
+        />
+      </motion.section>
+    );
+  }
+
   // ============================================================================
-  // RENDER EXTERNAL LIVE SITE VIEW (AIGameria -> https://aigameria.com)
+  // RENDER EXTERNAL LIVE SITE VIEW (if configured via externalUrl)
   // ============================================================================
   const liveExternalUrl = buildExternalExplorerUrl(config.externalUrl, externalQuery);
 

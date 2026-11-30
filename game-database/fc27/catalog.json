@@ -1,0 +1,18 @@
+[
+  {
+    "id": "fc27-halfspace-overload",
+    "gameId": "fc27",
+    "category": "tactics",
+    "title": "4-3-3 Half-Space Triangle & Cutback",
+    "mode": "Ultimate Team",
+    "cacheTtlHours": 8
+  },
+  {
+    "id": "fc27-timed-finesse",
+    "gameId": "fc27",
+    "category": "mechanics",
+    "title": "Green-Timed Finesse Shot Window",
+    "mode": "Rivals",
+    "cacheTtlHours": 8
+  }
+]

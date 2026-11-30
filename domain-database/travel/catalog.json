@@ -1,0 +1,18 @@
+[
+  {
+    "id": "trv-mediterranean-route",
+    "domainId": "travel",
+    "category": "routes",
+    "title": "Coastal Golden-Hour Transit & Dining Route",
+    "region": "Mediterranean",
+    "cacheTtlHours": 8
+  },
+  {
+    "id": "trv-flight-fare-watch",
+    "domainId": "travel",
+    "category": "deals",
+    "title": "Flexible Fare & Layover Alert Rule",
+    "region": "Global",
+    "cacheTtlHours": 8
+  }
+]

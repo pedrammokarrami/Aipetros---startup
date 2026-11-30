@@ -22,6 +22,7 @@ interface ConsumerDomainBarProps {
   activeDomain: ConsumerDomainConfig;
   cameraFocus: CameraFocus;
   isLauncherOpen: boolean;
+  exclusiveGameria?: boolean;
   strings?: Partial<LauncherLocaleStrings>;
   onSelectDomain: (id: DomainId) => void;
   onToggleCameraFocus: () => void;
@@ -44,23 +45,27 @@ export const ConsumerDomainBar: React.FC<ConsumerDomainBarProps> = ({
   activeDomain,
   cameraFocus,
   isLauncherOpen,
+  exclusiveGameria = false,
   strings,
   onSelectDomain,
   onToggleCameraFocus,
   onToggleLauncher,
 }) => {
   const copy = getLauncherStrings(strings);
+  const visibleDomains = exclusiveGameria
+    ? CONSUMER_DOMAINS.filter((d) => d.id === 'gameria')
+    : CONSUMER_DOMAINS;
 
   return (
     <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex justify-center px-3 pt-3 sm:px-5 sm:pt-4">
       <div
-        className="pointer-events-auto flex w-full max-w-[820px] items-center justify-between gap-2 rounded-full border border-white/10 bg-[#11151C]/95 px-2.5 py-1.5 shadow-[0_14px_34px_rgba(0,0,0,0.48)]"
+        className="pointer-events-auto flex w-full max-w-[820px] items-center justify-between gap-2 rounded-full border border-white/14 bg-[#0b101b]/72 px-2.5 py-1.5 shadow-[0_14px_34px_rgba(0,0,0,0.48)] backdrop-blur-xl"
         data-testid="consumer-domain-bar"
       >
         {/* Minimal Brand Mark (hidden on ultra-narrow mobile so domains & Worlds breathe) */}
         <div className="hidden items-center pl-2.5 pr-1 sm:flex">
           <span className="text-[13px] font-semibold tracking-[-0.01em] text-slate-100">
-            AI Petros
+            {exclusiveGameria ? 'AIGameria' : 'AI Petros'}
           </span>
         </div>
 
@@ -69,7 +74,7 @@ export const ConsumerDomainBar: React.FC<ConsumerDomainBarProps> = ({
           className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar sm:justify-center"
           aria-label="Choose assistant area"
         >
-          {CONSUMER_DOMAINS.map((domain) => {
+          {visibleDomains.map((domain) => {
             const Icon = DOMAIN_ICONS[domain.id];
             const isActive = domain.id === activeDomain.id;
             return (
